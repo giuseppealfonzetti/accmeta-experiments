@@ -18,10 +18,10 @@
 
 This repository allows to reproduce the simulation and real data
 experiments from the paper *“Bias-corrected inference for meta-analysis
-of diagnostic accuracy via iterative bootstrap”*. Package versions are
-pinned with `renv`, while system-level reproducibility is enabled by a
-`.devcontainer` configuration. The estimators presented in the paper
-have been implemented in the companion package
+of diagnostic accuracy studies via iterative bootstrap”*. Package
+versions are pinned with `renv`, while system-level reproducibility is
+enabled by a `.devcontainer` configuration. The estimators presented in
+the paper have been implemented in the companion package
 [accmeta](https://github.com/giuseppealfonzetti/accmeta).
 
 The structure of the repository is reported below, as well as the
@@ -48,6 +48,8 @@ instructions to use the container.
 - `_output/`: final generated output.
 
 # How to use the container
+
+The following assumes you have `docker` installed on your machine.
 
 ## Command line
 

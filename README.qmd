@@ -29,6 +29,8 @@ The structure of the repository is reported below, as well as the instructions t
 
 # How to use the container
 
+The following assumes you have `docker` installed on your machine.
+
 ## Command line
 
 1. Build the container image.
