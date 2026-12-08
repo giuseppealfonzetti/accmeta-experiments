@@ -1,5 +1,5 @@
 ---
-title: "Numerical results for 'Bias-corrected inference for meta-analysis of diagnostic accuracy via iterative bootstrap'"
+title: "Numerical results for 'Bias-corrected inference for meta-analysis of diagnostic accuracy studies via iterative bootstrap'"
 toc: true
 number-sections: true
 format: 
