@@ -49,7 +49,8 @@ instructions to use the container.
 
 # How to use the container
 
-The following assumes you have `docker` installed on your machine.
+The following assumes you work on a unix-based system with `docker`
+installed.
 
 ## Command line
 
