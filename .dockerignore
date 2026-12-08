@@ -1,0 +1,5 @@
+renv/*
+!renv/activate.R
+!renv/settings.json
+results/
+_output/

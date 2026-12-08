@@ -1,0 +1,699 @@
+---
+title: "Numerical results for 'Bias-corrected inference for meta-analysis of diagnostic accuracy via iterative bootstrap'"
+toc: true
+number-sections: true
+format: 
+    html:
+        self-contained: true
+        toc: true
+        toc-location: right
+        code-tools: true
+execute:
+  warning: false
+  message: false
+  echo: false
+---
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(ggdist)
+library(ggh4x)
+library(ggokabeito)
+library(here)
+
+path <- here("results")
+out <- here("_output", "paper")
+dir.create(out, recursive = TRUE, showWarnings = FALSE)
+settings <- c(
+  baseline = "Baseline",
+  small_sd = "Small variance",
+  small_studies = "Small studies",
+  high_accuracy = "High accuracy",
+  low_prevalence = "Low prevalence",
+  t4 = "Heavy tails"
+)
+estimators <- c(
+  TLMM_ML = "TLMM",
+  TGLMM_ML = "TGLMM",
+  IB_W5_100 = "IB"
+)
+estimators_supp <- c(
+  TLMM_ML = "TLMM ML",
+  TLMM_W5_100 = "TLMM W(5,100)",
+  TLMM_W8_10 = "TLMM W(8,10)",
+  TGLMM_ML = "TGLMM ML",
+  TGLMM_W5_100 = "TGLMM W(5,100)",
+  TGLMM_W8_10 = "TGLMM W(8,10)",
+  IB_W5_100 = "IB W(5,100)",
+  IB_W8_10 = "IB W(8,10)"
+)
+
+truth <- tribble(
+  ~scenario        , ~eta         , ~xi          , ~gamma       ,
+  "baseline"       , qlogis(0.95) , qlogis(0.10) , qlogis(0.25) ,
+  "small_sd"       , qlogis(0.95) , qlogis(0.10) , qlogis(0.25) ,
+  "small_studies"  , qlogis(0.95) , qlogis(0.10) , qlogis(0.25) ,
+  "high_accuracy"  , qlogis(0.99) , qlogis(0.05) , qlogis(0.25) ,
+  "low_prevalence" , qlogis(0.95) , qlogis(0.10) , qlogis(0.10) ,
+  "t4"             , qlogis(0.95) , qlogis(0.10) , qlogis(0.25)
+) |>
+  mutate(
+    log_sd_eta = log(sqrt(1.2)),
+    log_sd_xi = log(sqrt(0.5)),
+    log_sd_gamma = log(sqrt(0.25)),
+    across(starts_with("log_sd"), function(x) {
+      if_else(scenario == "small_sd", x - log(2), x)
+    }),
+    rho_eta_xi = 0.6,
+    rho_eta_gamma = 0.7,
+    rho_xi_gamma = 0.7
+  ) |>
+  pivot_longer(-scenario, names_to = "param", values_to = "truth")
+
+param_labels <- c(
+  eta = "eta",
+  xi = "xi",
+  gamma = "gamma",
+  log_sd_eta = "log~sigma[eta]",
+  log_sd_xi = "log~sigma[xi]",
+  log_sd_gamma = "log~sigma[gamma]",
+  rho_eta_xi = "rho[eta*xi]",
+  rho_eta_gamma = "rho[eta*gamma]",
+  rho_xi_gamma = "rho[xi*gamma]"
+)
+
+fits <- readRDS(file.path(path, "fits_light.rds")) |>
+  filter(
+    scenario %in% names(settings),
+    estimator %in% names(estimators_supp)
+  ) |>
+  mutate(
+    setting = factor(settings[scenario], settings),
+    main = factor(estimators[estimator], estimators),
+    label = factor(estimators_supp[estimator], estimators_supp),
+    family = factor(str_extract(label, "^\\S+"), c("TLMM", "TGLMM", "IB")),
+    prior = factor(
+      str_remove(label, "^\\S+ "),
+      c("ML", "W(5,100)", "W(8,10)")
+    ),
+    singular = map_lgl(theta, function(x) {
+      !all(is.finite(x[4:9])) || min(exp(x[c(4, 6, 9)])) < 1e-4
+    })
+  )
+
+errors <- fits |>
+  mutate(
+    param = list(names(param_labels)),
+    value = map(theta, function(x) {
+      s <- accmeta::theta2list(x)$SIGMA
+      r <- cov2cor(s)
+      c(x[1:3], log(sqrt(diag(s))), r[1, 2], r[1, 3], r[2, 3])
+    })
+  ) |>
+  unnest(c(param, value)) |>
+  left_join(truth, by = c("scenario", "param")) |>
+  mutate(
+    param = factor(param_labels[param], param_labels),
+    err = value - truth
+  )
+
+coverage <- readRDS(file.path(path, "coverage.rds")) |>
+  filter(scenario %in% names(settings)) |>
+  mutate(
+    setting = factor(settings[scenario], settings),
+    method = factor(c(wald = "Wald", basic = "Basic")[method], c("Wald", "Basic"))
+  )
+
+real_data <- readRDS(file.path(path, "real_data.rds")) |>
+  mutate(method = factor(method, c("TLMM", "TGLMM", "IB")))
+
+estimates <- real_data |>
+  mutate(
+    est = map2(method, fit, function(method, fit) {
+      wald <- if (method == "IB") {
+        confint(fit, SCALE = "reporting")
+      } else {
+        confint(fit, SCALE = "reporting", TYPE = "hessian")
+      }
+      basic <- if (method == "IB") {
+        confint(fit, SCALE = "reporting", METHOD = "basic")
+      } else {
+        matrix(NA, nrow(wald), 2)
+      }
+      tibble(
+        param = rownames(wald),
+        estimate = coef(fit, SCALE = "reporting"),
+        wald_lo = wald[, 1],
+        wald_hi = wald[, 2],
+        basic_lo = basic[, 1],
+        basic_hi = basic[, 2]
+      )
+    })
+  ) |>
+  select(dataset, model, method, est) |>
+  unnest(est)
+
+examples <- estimates |>
+  filter(model == "trivariate") |>
+  mutate(
+    dataset = factor(dataset, rev(unique(dataset))),
+    mean = param %in% c("sensitivity", "specificity", "prevalence"),
+    lo = if_else(mean | method != "IB", wald_lo, basic_lo),
+    hi = if_else(mean | method != "IB", wald_hi, basic_hi)
+  )
+```
+
+# Main paper
+
+## Bias
+
+```{r}
+#| fig-width: 10
+#| fig-height: 10
+bias_gg <- errors |>
+  filter(!is.na(main)) |>
+  ggplot(aes(factor(n), err, colour = main, fill = main)) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_col(data = function(x) x[0, ]) +
+  stat_pointinterval(
+    point_interval = mean_qi,
+    .width = c(0.66, 0.95),
+    position = position_dodge(width = 0.6),
+    size = 1,
+    show.legend = FALSE
+  ) +
+  facet_grid2(
+    param ~ setting,
+    scales = "free_y",
+    independent = "y",
+    labeller = labeller(param = label_parsed)
+  ) +
+  scale_colour_okabe_ito(order = c(2, 1, 3)) +
+  scale_fill_okabe_ito(order = c(2, 1, 3)) +
+  labs(
+    x = "Number of studies",
+    y = "Bias",
+    colour = NULL,
+    fill = NULL
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
+bias_gg
+ggsave(file.path(out, "bias.pdf"), bias_gg, width = 10, height = 10)
+```
+
+## Coverage
+
+```{r}
+#| fig-width: 10
+#| fig-height: 8
+coverage_gg <- coverage |>
+  filter(scale == "working", param %in% c("mu_eta", "mu_xi", "mu_gamma")) |>
+  mutate(param = factor(str_remove(param, "mu_"), c("eta", "xi", "gamma"))) |>
+  ggplot(aes(
+    factor(n),
+    coverage,
+    colour = param,
+    fill = param,
+    group = param
+  )) +
+  geom_hline(yintercept = c(0.9, 1), linetype = "dashed", col = "lightgrey") +
+  geom_hline(yintercept = 0.95, linetype = "dashed") +
+  geom_pointrange(
+    aes(
+      ymin = coverage - qnorm(0.975) * mc_se,
+      ymax = coverage + qnorm(0.975) * mc_se
+    ),
+    position = position_dodge(width = 0.3),
+    size = 0.3,
+    key_glyph = "rect"
+  ) +
+  facet_grid2(method ~ setting) +
+  scale_colour_okabe_ito(order = c(5, 6, 7), labels = scales::label_parse()) +
+  scale_fill_okabe_ito(order = c(5, 6, 7), labels = scales::label_parse()) +
+  labs(
+    x = "Number of studies",
+    y = "Coverage",
+    colour = NULL,
+    fill = NULL
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
+coverage_gg
+ggsave(
+  file.path(out, "coverage.pdf"),
+  coverage_gg,
+  width = 10,
+  height = 8
+)
+```
+
+## Run table
+
+```{r}
+run_tab <- fits |>
+  filter(!is.na(main)) |>
+  group_by(setting, n, main) |>
+  summarise(
+    singular = 100 * mean(singular),
+    time = median(time),
+    iter = median(n_iter),
+    boundary = 100 * mean(stop == "boundary"),
+    rho = 100 * mean(cause %in% "rho"),
+    sigma = 100 * mean(cause %in% "sigma"),
+    .groups = "drop"
+  ) |>
+  pivot_wider(
+    names_from = main,
+    values_from = c(singular, time, iter, boundary, rho, sigma)
+  ) |>
+  arrange(setting, n) |>
+  select(
+    setting,
+    n,
+    starts_with("singular_"),
+    starts_with("time_"),
+    iter_IB,
+    boundary_IB,
+    rho_IB,
+    sigma_IB
+  )
+
+run_tab |>
+  select(-setting) |>
+  kableExtra::kbl(
+    format = "latex",
+    booktabs = TRUE,
+    escape = FALSE,
+    digits = c(0, 1, 1, 1, 3, 2, 2, 1, 1, 1, 1),
+    col.names = c(
+      "$n$",
+      "TLMM",
+      "TGLMM",
+      "IB",
+      "TLMM",
+      "TGLMM",
+      "IB",
+      kableExtra::linebreak("Median\niterations", align = "c"),
+      "Total",
+      "$\\rho$",
+      "$\\sigma$"
+    )
+  ) |>
+  kableExtra::add_header_above(
+    c(
+      " " = 1,
+      "Singular $\\\\hat\\\\Sigma$ (\\\\%)" = 3,
+      "Median time (s)" = 3,
+      " " = 1,
+      "Early stopping (\\\\%)" = 3
+    ),
+    escape = FALSE
+  ) |>
+  kableExtra::add_header_above(c(" " = 7, "IB" = 4)) |>
+  kableExtra::pack_rows(index = table(run_tab$setting)) |>
+  writeLines(file.path(out, "table.tex"))
+
+knitr::kable(run_tab, digits = 2)
+```
+
+## Five examples
+
+```{r}
+#| fig-width: 13
+#| fig-height: 4.9
+examples_gg <- examples |>
+  filter(mean) |>
+  mutate(param = factor(str_to_title(param), str_to_title(unique(param)))) |>
+  ggplot(aes(estimate, dataset, colour = method)) +
+  geom_linerange(
+    aes(xmin = lo, xmax = hi),
+    position = position_dodge(width = 0.6, reverse = TRUE),
+    linewidth = 0.7,
+    na.rm = TRUE
+  ) +
+  geom_point(position = position_dodge(width = 0.6, reverse = TRUE), size = 2) +
+  facet_wrap(~param) +
+  scale_x_continuous(limits = c(0, 1)) +
+  scale_colour_okabe_ito(order = c(2, 1, 3)) +
+  labs(x = NULL, y = NULL, colour = NULL) +
+  theme_bw() +
+  theme(legend.position = "bottom")
+examples_gg
+ggsave(
+  file.path(out, "examples_means.pdf"),
+  examples_gg,
+  width = 13,
+  height = 4.9
+)
+```
+
+## Telomerase
+
+```{r}
+telomerase_tab <- estimates |>
+  filter(dataset == "Telomerase") |>
+  transmute(
+    method,
+    param = factor(
+      param,
+      c("sensitivity", "specificity", "sd_eta", "sd_xi", "rho_eta_xi"),
+      c(
+        "Sensitivity",
+        "Specificity",
+        "$\\sigma_\\eta$",
+        "$\\sigma_\\xi$",
+        "$\\rho_{\\eta\\xi}$"
+      )
+    ),
+    estimate = sprintf("%.2f", estimate),
+    ci = sprintf("(%.2f, %.2f)", wald_lo, wald_hi)
+  ) |>
+  pivot_wider(names_from = method, values_from = c(estimate, ci)) |>
+  arrange(param) |>
+  select(param, estimate_TGLMM, ci_TGLMM, estimate_IB, ci_IB)
+
+telomerase_tab |>
+  kableExtra::kbl(
+    format = "latex",
+    booktabs = TRUE,
+    escape = FALSE,
+    align = "lcccc",
+    col.names = c("Parameter", "Estimate", "95\\% CI", "Estimate", "95\\% CI")
+  ) |>
+  kableExtra::add_header_above(c(" " = 1, "TGLMM" = 2, "IB" = 2)) |>
+  writeLines(file.path(out, "telomerase.tex"))
+
+knitr::kable(telomerase_tab)
+```
+
+```{r}
+#| fig-width: 7.4
+#| fig-height: 3.75
+telomerase <- real_data |>
+  filter(dataset == "Telomerase") |>
+  mutate(
+    method = factor(method, c("IB", "TGLMM")),
+    mu = map(fit, function(f) coef(f)$MU),
+    sigma = map(fit, function(f) coef(f)$SIGMA),
+    v = map2(method, fit, function(method, f) {
+      v <- if (method == "IB") vcov(f) else vcov(f, TYPE = "hessian")
+      v[c("mu_eta", "mu_xi"), c("mu_eta", "mu_xi")]
+    })
+  )
+
+angle <- seq(0, 2 * pi, length.out = 1201)
+regions <- telomerase |>
+  mutate(
+    region = list(c("random effects", "confidence", "prediction")),
+    q = map2(sigma, v, function(s, v) list(s, v, s + v))
+  ) |>
+  unnest(c(region, q)) |>
+  filter(map_lgl(q, function(q) {
+    ev <- eigen(q, symmetric = TRUE, only.values = TRUE)$values
+    min(ev) > 1e-7 * max(ev)
+  })) |>
+  mutate(
+    path = map2(q, mu, function(q, mu) {
+      u <- sqrt(qchisq(0.95, 2)) * cbind(cos(angle), sin(angle)) %*% chol(q)
+      tibble(fpr = plogis(u[, 2] + mu[2]), sens = plogis(u[, 1] + mu[1]))
+    })
+  ) |>
+  select(method, region, path) |>
+  unnest(path)
+
+sroc <- telomerase |>
+  mutate(
+    curve = map2(mu, sigma, function(mu, s) {
+      fpr <- seq(1e-4, 1 - 1e-4, length.out = 1501)
+      tibble(
+        fpr = fpr,
+        sens = plogis(mu[1] + s[1, 2] / s[2, 2] * (qlogis(fpr) - mu[2]))
+      )
+    })
+  ) |>
+  select(method, curve) |>
+  unnest(curve)
+
+studies <- telomerase |>
+  select(method, tab) |>
+  unnest(tab) |>
+  transmute(method, fpr = n10 / (n10 + n00), sens = n11 / (n11 + n01))
+
+means <- telomerase |>
+  transmute(
+    method,
+    fpr = plogis(map_dbl(mu, 2)),
+    sens = plogis(map_dbl(mu, 1))
+  )
+
+telomerase_gg <- ggplot(mapping = aes(fpr, sens, colour = method, fill = method)) +
+  geom_polygon(
+    data = filter(regions, region == "random effects"),
+    alpha = 0.11,
+    colour = NA
+  ) +
+  geom_path(data = filter(regions, region == "random effects"), linewidth = 0.55) +
+  geom_path(
+    data = filter(regions, region == "prediction"),
+    linetype = "33",
+    linewidth = 0.62
+  ) +
+  geom_path(
+    data = filter(regions, region == "confidence"),
+    colour = "grey40",
+    linewidth = 0.52
+  ) +
+  geom_line(data = sroc, linewidth = 1) +
+  geom_point(
+    data = studies,
+    shape = 21,
+    fill = "white",
+    colour = "grey30",
+    size = 1.9
+  ) +
+  geom_point(data = means, shape = 23, colour = "white", size = 2.5) +
+  facet_wrap(~method) +
+  coord_cartesian(
+    xlim = c(0, 1),
+    ylim = range(regions$sens, studies$sens, means$sens)
+  ) +
+  scale_colour_okabe_ito(order = c(3, 1)) +
+  scale_fill_okabe_ito(order = c(3, 1)) +
+  labs(x = "1 - Specificity", y = "Sensitivity") +
+  theme_bw() +
+  theme(legend.position = "none")
+telomerase_gg
+ggsave(
+  file.path(out, "telomerase.pdf"),
+  telomerase_gg,
+  width = 7.4,
+  height = 3.75
+)
+```
+
+# Supplementary material
+
+## Priors
+
+```{r}
+#| fig-width: 14
+#| fig-height: 14
+iwalk(
+  list(means = 1:3, sds = 4:6, cors = 7:9),
+  function(idx, name) {
+    gg <- errors |>
+      filter(param %in% param_labels[idx]) |>
+      droplevels() |>
+      ggplot(aes(
+        factor(n),
+        err,
+        colour = family,
+        shape = prior,
+        group = label
+      )) +
+      geom_hline(yintercept = 0, linetype = "dashed") +
+      stat_pointinterval(
+        point_interval = mean_qi,
+        .width = 0.95,
+        position = position_dodge(width = 0.8),
+        point_size = 1.2,
+        linewidth = 0.4
+      ) +
+      facet_grid2(
+        param ~ setting,
+        scales = "free_y",
+        independent = "y",
+        labeller = labeller(param = label_parsed)
+      ) +
+      scale_colour_okabe_ito(order = c(2, 1, 3)) +
+      guides(colour = guide_legend(order = 1), shape = guide_legend(order = 2)) +
+      labs(
+        x = "Number of studies",
+        y = "Bias",
+        colour = NULL,
+        shape = NULL
+      ) +
+      theme_bw() +
+      theme(legend.position = "bottom")
+    ggsave(
+      file.path(out, paste0("supp_bias_", name, ".pdf")),
+      gg,
+      width = 14,
+      height = 14
+    )
+    print(gg)
+  }
+)
+```
+
+## Singular estimates
+
+```{r}
+singular_tab <- fits |>
+  group_by(setting, n, label) |>
+  summarise(singular = 100 * mean(singular), .groups = "drop") |>
+  pivot_wider(names_from = label, values_from = singular) |>
+  arrange(setting, n)
+
+singular_tab |>
+  select(-setting) |>
+  kableExtra::kbl(
+    format = "latex",
+    booktabs = TRUE,
+    escape = FALSE,
+    digits = c(0, rep(1, 8)),
+    col.names = c(
+      "$n$",
+      "ML",
+      "W(5,100)",
+      "W(8,10)",
+      "ML",
+      "W(5,100)",
+      "W(8,10)",
+      "W(5,100)",
+      "W(8,10)"
+    )
+  ) |>
+  kableExtra::add_header_above(c(
+    " " = 1,
+    "TLMM" = 3,
+    "TGLMM" = 3,
+    "IB" = 2
+  )) |>
+  kableExtra::pack_rows(index = table(singular_tab$setting)) |>
+  writeLines(file.path(out, "supp_singular.tex"))
+
+knitr::kable(singular_tab, digits = 1)
+```
+
+## Natural-scale coverage
+
+```{r}
+#| fig-width: 10
+#| fig-height: 12
+natural_labels <- c(
+  sd_eta = "sigma[eta]",
+  sd_xi = "sigma[xi]",
+  sd_gamma = "sigma[gamma]",
+  rho_eta_xi = "rho[eta*xi]",
+  rho_eta_gamma = "rho[eta*gamma]",
+  rho_xi_gamma = "rho[xi*gamma]"
+)
+
+coverage_natural_gg <- coverage |>
+  filter(scale == "natural", param %in% names(natural_labels)) |>
+  mutate(
+    block = factor(
+      if_else(
+        str_detect(param, "^sd"),
+        "Standard deviations",
+        "Correlations"
+      ),
+      c("Standard deviations", "Correlations")
+    ),
+    param = factor(natural_labels[param], natural_labels)
+  ) |>
+  ggplot(aes(factor(n), coverage, colour = param, group = param)) +
+  geom_hline(yintercept = c(0.9, 1), linetype = "dashed", col = "lightgrey") +
+  geom_hline(yintercept = 0.95, linetype = "dashed") +
+  geom_pointrange(
+    aes(
+      ymin = coverage - qnorm(0.975) * mc_se,
+      ymax = coverage + qnorm(0.975) * mc_se
+    ),
+    position = position_dodge(width = 0.6),
+    size = 0.2
+  ) +
+  facet_grid2(block + method ~ setting) +
+  scale_colour_okabe_ito(
+    order = c(5, 6, 7, 1, 2, 3),
+    labels = scales::label_parse()
+  ) +
+  labs(
+    x = "Number of studies",
+    y = "Coverage",
+    colour = NULL
+  ) +
+  theme_bw() +
+  theme(legend.position = "bottom")
+coverage_natural_gg
+ggsave(
+  file.path(out, "supp_coverage_natural.pdf"),
+  coverage_natural_gg,
+  width = 10,
+  height = 12
+)
+```
+
+## Five examples: covariance
+
+```{r}
+#| fig-width: 13
+#| fig-height: 9.2
+covariance_labels <- c(
+  sd_eta = "sigma[eta]",
+  sd_xi = "sigma[xi]",
+  sd_gamma = "sigma[gamma]",
+  rho_eta_xi = "rho[eta*xi]",
+  rho_eta_gamma = "rho[eta*gamma]",
+  rho_xi_gamma = "rho[xi*gamma]"
+)
+
+covariance_gg <- examples |>
+  filter(!mean) |>
+  mutate(param = factor(covariance_labels[param], covariance_labels)) |>
+  ggplot(aes(estimate, dataset, colour = method)) +
+  geom_vline(
+    data = data.frame(param = factor(covariance_labels[4:6], covariance_labels)),
+    aes(xintercept = 0),
+    linetype = "dashed",
+    colour = "grey65"
+  ) +
+  geom_linerange(
+    aes(xmin = lo, xmax = hi),
+    position = position_dodge(width = 0.6, reverse = TRUE),
+    linewidth = 0.65,
+    na.rm = TRUE
+  ) +
+  geom_point(position = position_dodge(width = 0.6, reverse = TRUE), size = 2) +
+  facet_wrap2(~param, nrow = 2, scales = "free_x", labeller = label_parsed) +
+  facetted_pos_scales(
+    x = c(
+      rep(list(scale_x_log10()), 3),
+      rep(list(scale_x_continuous(limits = c(-1, 1))), 3)
+    )
+  ) +
+  scale_colour_okabe_ito(order = c(2, 1, 3)) +
+  labs(x = NULL, y = NULL, colour = NULL) +
+  theme_bw() +
+  theme(legend.position = "bottom")
+covariance_gg
+ggsave(
+  file.path(out, "supp_examples_covariance.pdf"),
+  covariance_gg,
+  width = 13,
+  height = 9.2
+)
+```

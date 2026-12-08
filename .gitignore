@@ -1,0 +1,9 @@
+*.html
+*_files/
+.DS_Store
+/project
+snowflake.log
+/_output/
+/.quarto/
+**/*.quarto_ipynb
+/results/
