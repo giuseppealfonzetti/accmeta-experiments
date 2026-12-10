@@ -23,6 +23,8 @@ library(ggokabeito)
 library(here)
 
 path <- here("results")
+has_sim <- all(file.exists(file.path(path, c("fits_light.rds", "coverage.rds"))))
+has_real <- file.exists(file.path(path, "real_data.rds"))
 out <- here("_output", "paper")
 dir.create(out, recursive = TRUE, showWarnings = FALSE)
 settings <- c(
@@ -82,7 +84,11 @@ param_labels <- c(
   rho_eta_gamma = "rho[eta*gamma]",
   rho_xi_gamma = "rho[xi*gamma]"
 )
+```
 
+```{r}
+#| label: load-sim
+#| eval: !expr has_sim
 fits <- readRDS(file.path(path, "fits_light.rds")) |>
   filter(
     scenario %in% names(settings),
@@ -124,7 +130,11 @@ coverage <- readRDS(file.path(path, "coverage.rds")) |>
     setting = factor(settings[scenario], settings),
     method = factor(c(wald = "Wald", basic = "Basic")[method], c("Wald", "Basic"))
   )
+```
 
+```{r}
+#| label: load-real
+#| eval: !expr has_real
 real_data <- readRDS(file.path(path, "real_data.rds")) |>
   mutate(method = factor(method, c("TLMM", "TGLMM", "IB")))
 
@@ -169,6 +179,7 @@ examples <- estimates |>
 ## Bias
 
 ```{r}
+#| eval: !expr has_sim
 #| fig-width: 10
 #| fig-height: 10
 bias_gg <- errors |>
@@ -206,6 +217,7 @@ ggsave(file.path(out, "bias.pdf"), bias_gg, width = 10, height = 10)
 ## Coverage
 
 ```{r}
+#| eval: !expr has_sim
 #| fig-width: 10
 #| fig-height: 8
 coverage_gg <- coverage |>
@@ -252,6 +264,7 @@ ggsave(
 ## Run table
 
 ```{r}
+#| eval: !expr has_sim
 run_tab <- fits |>
   filter(!is.na(main)) |>
   group_by(setting, n, main) |>
@@ -321,6 +334,7 @@ knitr::kable(run_tab, digits = 2)
 ## Five examples
 
 ```{r}
+#| eval: !expr has_real
 #| fig-width: 13
 #| fig-height: 4.9
 examples_gg <- examples |>
@@ -352,6 +366,7 @@ ggsave(
 ## Telomerase
 
 ```{r}
+#| eval: !expr has_real
 telomerase_tab <- estimates |>
   filter(dataset == "Telomerase") |>
   transmute(
@@ -389,6 +404,7 @@ knitr::kable(telomerase_tab)
 ```
 
 ```{r}
+#| eval: !expr has_real
 #| fig-width: 7.4
 #| fig-height: 3.75
 telomerase <- real_data |>
@@ -498,6 +514,7 @@ ggsave(
 ## Priors
 
 ```{r}
+#| eval: !expr has_sim
 #| fig-width: 14
 #| fig-height: 14
 iwalk(
@@ -551,6 +568,7 @@ iwalk(
 ## Singular estimates
 
 ```{r}
+#| eval: !expr has_sim
 singular_tab <- fits |>
   group_by(setting, n, label) |>
   summarise(singular = 100 * mean(singular), .groups = "drop") |>
@@ -591,6 +609,7 @@ knitr::kable(singular_tab, digits = 1)
 ## Natural-scale coverage
 
 ```{r}
+#| eval: !expr has_sim
 #| fig-width: 10
 #| fig-height: 12
 natural_labels <- c(
@@ -650,6 +669,7 @@ ggsave(
 ## Five examples: covariance
 
 ```{r}
+#| eval: !expr has_real
 #| fig-width: 13
 #| fig-height: 9.2
 covariance_labels <- c(
